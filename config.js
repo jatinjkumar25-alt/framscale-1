@@ -2,6 +2,7 @@
 window.FS_KEYS = {
   gemini: '',
   geminiModel: 'gemini-3.5-flash-lite',
+  fallbackModels: ['gemini-3.5-flash', 'gemini-flash-latest'],
   agmarknet: '',
   geminiUrl: '/api/ai',
   agmarknetUrl: '/api/mandi'

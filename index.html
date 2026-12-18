@@ -243,7 +243,7 @@ html.expo body{zoom:1.15}
 /* ===== FarmScale settings. Fill these to switch on real AI disease detection. =====
    Option A (quick test): paste a Google Gemini API key in geminiKey. The key is visible to anyone who opens the page, so use it only for demos.
    Option B (recommended): put your own server URL in aiEndpoint. It receives {crop, image(base64 jpeg)} and returns {name, severity, treatment, prevention}. */
-var FS_CONFIG={geminiKey:'',geminiModel:'gemini-2.5-flash',aiEndpoint:''};
+var FS_CONFIG={geminiKey:'',geminiModel:'gemini-3.5-flash-lite',aiEndpoint:''};
 /* ---------- helpers ---------- */
 var $=function(s,r){return (r||document).querySelector(s)};
 var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
@@ -1441,16 +1441,16 @@ function gemErr(status,j){
   if(status>=500)return 'Google AI is busy right now. Try again shortly.';
   return 'The AI request failed'+(m?': '+m.slice(0,140):'.');
 }
-function gem(contents,o){
+function gemOnce(contents,o,model){
   o=o||{};
   var body={contents:contents,generationConfig:{temperature:o.temp==null?.3:o.temp}};
   if(o.system)body.systemInstruction={parts:[{text:o.system}]};
   if(o.json)body.generationConfig.responseMimeType='application/json';
   if(o.search)body.tools=[{google_search:{}}];
-  var url=GBASE+'/v1beta/models/'+encodeURIComponent(K.geminiModel||'gemini-2.5-flash')+':generateContent'+(K.gemini?'?key='+encodeURIComponent(K.gemini):'');
+  var url=GBASE+'/v1beta/models/'+encodeURIComponent(model||K.geminiModel||'gemini-3.5-flash-lite')+':generateContent'+(K.gemini?'?key='+encodeURIComponent(K.gemini):'');
   var ctl=typeof AbortController!=='undefined'?new AbortController():null,to=setTimeout(function(){if(ctl)ctl.abort()},o.timeout||60000);
   return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctl?ctl.signal:undefined}).then(function(r){
-    return r.json().catch(function(){return {}}).then(function(j){clearTimeout(to);if(!r.ok)throw new Error(gemErr(r.status,j));return j});
+    return r.json().catch(function(){return {}}).then(function(j){clearTimeout(to);if(!r.ok){var er=new Error(gemErr(r.status,j));er.status=r.status;throw er}return j});
   },function(e){clearTimeout(to);throw new Error(e&&e.name==='AbortError'?'The AI took too long. Please try again.':'Could not reach the AI service. Check your internet connection.')}).then(function(j){
     var c=j.candidates&&j.candidates[0];
     if(!c||!c.content||!c.content.parts){var br=j.promptFeedback&&j.promptFeedback.blockReason;throw new Error(br?'The AI could not answer this ('+br+').':'The AI returned an empty answer. Please try again.')}
@@ -1459,6 +1459,35 @@ function gem(contents,o){
     if(!text)throw new Error('The AI returned an empty answer. Please try again.');
     return {text:text,sources:src};
   });
+}
+function gem(contents,o){
+  var list=[K.geminiModel||'gemini-3.5-flash-lite'].concat(K.fallbackModels||['gemini-3.5-flash','gemini-flash-latest']).filter(function(m,i,a){return m&&a.indexOf(m)===i});
+  function go(i){
+    var oo=o;if(i>0&&o&&o.search){oo={};Object.keys(o).forEach(function(k){oo[k]=o[k]});oo.search=false}
+    return gemOnce(contents,oo,list[i]).catch(function(e){
+      if(e&&(e.status===429||e.status>=500)&&i<list.length-1)return go(i+1);
+      throw e;
+    });
+  }
+  return go(0);
+}
+/* Built-in basic answers: shown only when the AI quota is used up or Google AI is busy. */
+var OFFLINE_FAQ=[
+ {k:/fertili|khad|urea|dap|npk|खाद|यूरिया|डीएपी|खत/i,en:'- Get a soil test before buying fertilizer; apply only what the test suggests.\n- Split nitrogen into 2-3 parts instead of one heavy dose.\n- Mix in compost or farmyard manure to keep the soil healthy.\n- Ask your local agriculture officer or KVK for the exact quantity.',hi:'- खाद खरीदने से पहले मिट्टी की जाँच करवाएँ और जाँच के हिसाब से ही डालें।\n- नाइट्रोजन एक बार में नहीं, 2-3 हिस्सों में दें।\n- गोबर की खाद या कम्पोस्ट मिलाने से मिट्टी अच्छी रहती है।\n- सही मात्रा के लिए अपने कृषि अधिकारी या KVK से पूछें।'},
+ {k:/disease|pest|fung|insect|spot|yellow|रोग|कीट|बीमारी|पीले|पीला|फफूंद/i,en:'- Check leaves (top and underside) and note the spots, colour and how fast it spreads.\n- Remove badly affected leaves and avoid overhead watering.\n- Use the Attach photo button when the AI is back for a closer look.\n- For any spray, follow the product label and ask your local KVK or agriculture officer.',hi:'- पत्तों को ऊपर और नीचे से देखें, दाग, रंग और फैलाव की गति नोट करें।\n- ज़्यादा खराब पत्ते हटा दें और ऊपर से पानी देने से बचें।\n- AI वापस चालू होने पर Attach photo से फोटो भेजें।\n- दवा छिड़कने से पहले लेबल पढ़ें और अपने KVK या कृषि अधिकारी से पूछें।'},
+ {k:/water|irrigat|drip|पानी|सिंचाई|ड्रिप/i,en:'- Water early morning or evening to reduce loss.\n- Drip or sprinkler saves a lot of water and many states give a subsidy on it.\n- Check soil 2-3 inches deep: if it is still moist, wait.',hi:'- सुबह जल्दी या शाम को पानी दें, नुकसान कम होता है।\n- ड्रिप या स्प्रिंकलर से काफ़ी पानी बचता है और कई राज्यों में इस पर सब्सिडी मिलती है।\n- मिट्टी में 2-3 इंच अंदर देखें, नमी हो तो रुकें।'},
+ {k:/scheme|subsid|loan|pm.?kisan|insur|yojana|योजना|सब्सिडी|कर्ज|बीमा|किसान/i,en:'- Open the Government Schemes section of this app for the list and documents needed.\n- Always confirm the latest details on the official website or at your nearest agriculture office.',hi:'- इस ऐप के Government Schemes सेक्शन में योजनाओं की सूची और ज़रूरी कागज़ात देखें।\n- ताज़ा जानकारी हमेशा सरकारी वेबसाइट या नज़दीकी कृषि कार्यालय से पक्की करें।'},
+ {k:/price|sell|mandi|market|rate|भाव|बेच|मंडी|दाम/i,en:'- Open the Market Prices and Selling advisor screens: they use live mandi data and do not need the AI.\n- Compare 2-3 nearby mandis and keep transport cost in mind before selling.',hi:'- Market Prices और Selling advisor स्क्रीन खोलें, ये लाइव मंडी भाव दिखाते हैं और इनके लिए AI ज़रूरी नहीं।\n- बेचने से पहले 2-3 नज़दीकी मंडियों के भाव और ढुलाई का खर्च मिलाएँ।'},
+ {k:/weather|rain|मौसम|बारिश/i,en:'- Check the Weather screen of this app for the live forecast.\n- Avoid spraying or fertilizing just before expected rain.',hi:'- लाइव मौसम के लिए इस ऐप की Weather स्क्रीन देखें।\n- बारिश से ठीक पहले छिड़काव या खाद न डालें।'},
+ {k:/grow|crop|sow|season|कौन.?सी फसल|फसल|बोना|बुवाई/i,en:'- Pick a crop by season, water availability and soil type of your plot.\n- Check current mandi prices for 2-3 options before deciding.\n- Ask your local agriculture officer which varieties suit your area.',hi:'- फसल का चुनाव सीज़न, पानी की उपलब्धता और अपने खेत की मिट्टी देखकर करें।\n- तय करने से पहले 2-3 विकल्पों के मंडी भाव देख लें।\n- कौन-सी किस्म आपके इलाके में ठीक है, यह कृषि अधिकारी से पूछें।'}
+];
+function offlineAnswer(q){
+  var hi=S.lang==='hi'||S.lang==='mr',f=null;
+  for(var i=0;i<OFFLINE_FAQ.length;i++){if(OFFLINE_FAQ[i].k.test(q)){f=OFFLINE_FAQ[i];break}}
+  var head=hi?'AI की लिमिट अभी पूरी हो गई है, इसलिए यह बुनियादी सलाह है:\n':'The AI limit is used up right now, so here is basic guidance:\n';
+  var tail=hi?'\n\nथोड़ी देर बाद दोबारा पूछिए, तब पूरा AI जवाब मिलेगा।':'\n\nAsk again in a little while for a full AI answer.';
+  if(!f)return head+(hi?'- आपका सवाल इस सरल सूची में नहीं है। Market Prices, Weather और Schemes स्क्रीन बिना AI के चलती हैं, उन्हें देखें।':'- Your question is not covered by this short list. The Market Prices, Weather and Schemes screens work without the AI, so use those meanwhile.')+tail;
+  return head+(hi?f.hi:f.en)+tail;
 }
 function parseJSON(t){t=String(t).replace(/```json|```/g,'').trim();try{return JSON.parse(t)}catch(e){var a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>-1&&b>a)return JSON.parse(t.slice(a,b+1));throw new Error('The AI answer could not be read. Please try again.')}}
 function mdLite(s){
@@ -1884,7 +1913,7 @@ function chatSend(q){
   askAI(q).then(function(g){
     ch.pop();ch.push({r:'a',m:g.text,raw:g.text,src:g.sources});
     S.ui.chatBusy=false;if(S.ui.speak)speakIt(g.text.replace(/\*/g,''));if(route()==='assistant')renderView();
-  }).catch(function(e){ch.pop();ch.push({r:'a',m:(e&&e.message)||'The AI could not answer. Please try again.',err:1});S.ui.chatBusy=false;if(route()==='assistant')renderView()});
+  }).catch(function(e){ch.pop();if(e&&(e.status===429||e.status>=500)){ch.push({r:'a',m:offlineAnswer(q),raw:offlineAnswer(q)})}else ch.push({r:'a',m:(e&&e.message)||'The AI could not answer. Please try again.',err:1});S.ui.chatBusy=false;if(route()==='assistant')renderView()});
 }
 V.assistant=function(){
   var ch=S.ui.chat;if(!ch.length)ch.push({r:'a',greet:1,m:'Namaste. Ask me about crops, fertilizer, selling time, weather or disease. I know your farm, today\u2019s mandi prices and the weather, and I can search the web. You can also tap the microphone to speak.'});
