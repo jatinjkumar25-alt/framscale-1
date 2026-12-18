@@ -1,6 +1,6 @@
 // FarmScale service worker: makes the app open fast and work offline.
 // Change CACHE name (v1 -> v2) whenever you upload a new version of the site.
-var CACHE = 'farmscale-v6';
+var CACHE = 'farmscale-v8';
 var FILES = ['./', './index.html', './manifest.json', './config.js', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }));
